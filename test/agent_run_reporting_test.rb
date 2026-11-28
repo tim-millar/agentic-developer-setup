@@ -461,6 +461,13 @@ class AgentRunReportingTest < Minitest::Test
       assert_equal 0, status.exitstatus, error
       assert_match usage, output
     end
+    [["list", "--help", "--limit", "1", "--all"], ["list", "--limit", "1", "--all", "--help"],
+      ["list", "--all", "--limit", "1", "--help", "--telemetry-dir", "/missing"]].each do |args|
+      _, error, status = Open3.capture3(RbConfig.ruby, RUNS_CLI, *args)
+      assert_equal 2, status.exitstatus, args.inspect
+      assert_includes error, "cannot be combined"
+      refute_includes error, "selected telemetry root"
+    end
     [["show"], ["show", ""], ["show", "/tmp/run.json"], ["show", "nonsense"],
       ["show", "latest", "extra"], ["list", "--help", "extra"], ["--help", "extra"]].each do |args|
       _, error, status = Open3.capture3(RbConfig.ruby, RUNS_CLI, *args)

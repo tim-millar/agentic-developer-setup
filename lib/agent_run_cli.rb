@@ -155,8 +155,8 @@ module AgentRunCLI
         }
         p.on("--all") { o[:all] = true }
       end
-      return 0 if options[:help]
       raise OptionParser::InvalidArgument, "--limit and --all cannot be combined" if options[:all] && options[:limit_specified]
+      return 0 if options[:help]
       catalog = catalog(options)
       selected = options[:all] ? catalog.entries : catalog.entries.first([options[:limit], catalog.entries.length].min)
       if selected.empty?

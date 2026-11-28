@@ -148,7 +148,9 @@ class AgentRunsInstaller
     return "modified" unless actual_files == manifest.fetch(:files)
     return "modified" unless Digest::SHA256.file(@executable).hexdigest == manifest.fetch(:executable_sha256)
     source = source_package
-    return "current" if manifest.fetch(:bundle_digest) == bundle_digest(source)
+    desired_bundle = bundle_digest(source)
+    desired_wrapper = Digest::SHA256.hexdigest(wrapper_bytes)
+    return "current" if manifest.fetch(:bundle_digest) == desired_bundle && manifest.fetch(:executable_sha256) == desired_wrapper
     "outdated"
   rescue UnsafeInstall => e
     "conflicting (#{e.message})"
@@ -280,6 +282,11 @@ class AgentRunsInstaller
   end
 
   def install
+    prepare_directory(@bin, 0o755)
+    with_mutation_lock { install_transaction }
+  end
+
+  def install_transaction
     source = source_package
     before = inspect_installation
     before_signature = ownership_signature if %w[current outdated].include?(before)
@@ -447,6 +454,11 @@ class AgentRunsInstaller
   end
 
   def uninstall
+    prepare_directory(@bin, 0o755)
+    with_mutation_lock { uninstall_transaction }
+  end
+
+  def uninstall_transaction
     state = inspect_installation
     if state == "missing"
       puts "ads-agent-runs is not installed"
@@ -457,6 +469,7 @@ class AgentRunsInstaller
     _, _ = scan_payload(@payload)
     raise "installation changed before removal" unless inspect_installation == state
     removal_signature = ownership_signature
+    expected_wrapper = parse_manifest(File.binread(File.join(@payload, MANIFEST))).fetch(:executable_sha256)
     payload_tx = Dir.mktmpdir(".ads-agent-runs-remove-", @data_parent, mode: 0o700)
     wrapper_tx = Dir.mktmpdir(".ads-agent-runs-remove-", @bin, mode: 0o700)
     saved_payload = File.join(payload_tx, "payload")
@@ -467,7 +480,6 @@ class AgentRunsInstaller
       raise "payload path changed before removal" unless ownership_signature == removal_signature
       move_path(@payload, saved_payload)
       moved_payload = true
-      expected_wrapper = parse_manifest(File.binread(File.join(saved_payload, MANIFEST))).fetch(:executable_sha256)
       raise "executable changed before removal" unless safe_object?(lstat_or_nil(@executable), :file) && Digest::SHA256.file(@executable).hexdigest == expected_wrapper
       move_path(@executable, saved_executable)
       movement_complete = true
@@ -489,7 +501,7 @@ class AgentRunsInstaller
       end
     end
     begin
-      raise "saved executable changed during removal" unless safe_object?(lstat_or_nil(saved_executable), :file) && Digest::SHA256.file(saved_executable).hexdigest == Digest::SHA256.hexdigest(wrapper_bytes)
+      raise "saved executable changed during removal" unless safe_object?(lstat_or_nil(saved_executable), :file) && Digest::SHA256.file(saved_executable).hexdigest == expected_wrapper
       File.unlink(saved_executable)
       remove_payload(saved_payload)
     rescue => e
@@ -500,6 +512,45 @@ class AgentRunsInstaller
     cleanup_workspace(wrapper_tx)
     puts "Removed ADS-managed ads-agent-runs files"
     0
+  end
+
+  def mutation_lock_path
+    File.join(@bin, ".ads-agent-runs-installer.lock")
+  end
+
+  def with_mutation_lock
+    path = mutation_lock_path
+    flags = File::RDWR | File::NOFOLLOW
+    created = begin
+      File.open(path, flags | File::CREAT | File::EXCL, 0o600)
+    rescue Errno::EEXIST
+      nil
+    end
+    io = created || begin
+      stat = lstat_or_nil(path)
+      raise "unsafe installer mutation lock" unless stat&.file? && !stat.symlink? && stat.uid == @uid && (stat.mode & 0o022).zero? && stat.nlink == 1
+      File.open(path, flags)
+    end
+    validate_lock_file(path, io)
+    yield_with_lock(io) { yield }
+  ensure
+    io.close if io && !io.closed?
+  end
+
+  def validate_lock_file(path, io)
+    path_stat = File.lstat(path)
+    file_stat = io.stat
+    valid = path_stat.file? && !path_stat.symlink? && path_stat.uid == @uid && (path_stat.mode & 0o022).zero? && path_stat.nlink == 1 && path_stat.dev == file_stat.dev && path_stat.ino == file_stat.ino
+    raise "unsafe installer mutation lock" unless valid
+  end
+
+  def yield_with_lock(io)
+    unless io.flock(File::LOCK_EX | File::LOCK_NB)
+      raise "another ads-agent-runs installer mutation is already in progress"
+    end
+    yield
+  ensure
+    io.flock(File::LOCK_UN) if io && !io.closed?
   end
 
   def cleanup_workspace(path)
