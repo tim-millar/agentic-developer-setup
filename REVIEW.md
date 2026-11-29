@@ -20,6 +20,30 @@ adjacent hardening that is not required for correctness, security, contracts,
 compatibility, or non-interference. A pre-existing condition is in scope when
 the proposed change interacts with it to create a concrete defect.
 
+## Proportionality and materiality
+
+Review must be proportionate to this repository's actual purpose, operating context and risk profile.
+
+ADS is primarily a personally operated developer-productivity framework and a public demonstration of professional agent-assisted software engineering. It is not currently a multi-user production service or a widely deployed commercial product.
+
+Evaluate findings against realistic operating conditions, considering:
+
+- the likelihood and consequence of the failure;
+- the actual supported use cases and trust boundaries;
+- whether the failure threatens credentials, unrelated user data, repository integrity or essential framework behaviour;
+- whether straightforward manual recovery is acceptable;
+- the implementation, testing, review, comprehension and maintenance costs of the proposed correction.
+
+A technically possible failure is not necessarily a material defect. Do not classify a finding as Important solely because an additional defensive guarantee could be implemented.
+
+Distinguish consequential failures from recoverable inconvenience. Maintain strong safeguards around credentials, authority boundaries, destructive operations, public provenance and evidence integrity. Apply less demanding guarantees to low-risk, infrequent and readily recoverable administrative failures.
+
+Prefer the smallest correction that adequately addresses a credible risk. Do not require production-grade resilience, adversarial hardening, generalised infrastructure or support for hypothetical operating conditions without a demonstrated need.
+
+An explicitly accepted limitation is a legitimate engineering decision, not necessarily outstanding technical debt.
+
+Do not prolong review once the specified functionality is correct and the remaining risks are proportionate to the repository's intended use.
+
 ## Finding classes
 
 Use only these finding classes:
