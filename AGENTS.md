@@ -418,6 +418,26 @@ Agents must not:
 
 Prefer the smallest complete change that satisfies the supplied task.
 
+## Proportionate engineering
+
+This repository primarily supports personal developer productivity, portability of agent-assisted development practices, and public demonstration of professional software engineering.
+
+Match engineering complexity, defensive guarantees and validation effort to actual requirements, credible risks and supported operating conditions.
+
+Prefer simple, explicit and comprehensible implementations over speculative generality. Treat additional code, abstractions, configuration, tests and operational procedures as ongoing maintenance and comprehension costs, even when agents can generate them inexpensively.
+
+Maintain strong safeguards around credentials, authority boundaries, unrelated user data, repository integrity, public provenance and telemetry correctness.
+
+For low-risk, infrequent and readily recoverable failures, prefer straightforward diagnostics and practical manual recovery over elaborate resilience mechanisms.
+
+Do not introduce production-grade administrative infrastructure, speculative concurrency guarantees, adversarial hardening or support for hypothetical future requirements unless justified by the task's actual risk and operating context.
+
+Validation should establish meaningful behaviour and protect against credible regressions, rather than maximise test or assertion counts.
+
+When multiple approaches satisfy the agreed contract, prefer the one that provides the best balance of practical usefulness, simplicity, safety, maintainability and delivery cost.
+
+This principle does not authorise silently weakening explicit acceptance criteria or security boundaries. Surface materially disproportionate requirements for human reconsideration rather than ignoring them.
+
 ## Review tasks
 
 When an agent is explicitly asked to perform code review, it must read the
