@@ -803,7 +803,11 @@ class LauncherTest < Minitest::Test
     assert_includes prompt, "Issue context alone does not require publication"
     assert_includes prompt, "App mode alone does not require publication"
     assert_includes prompt, 'obtain the authoritative freshness-aware token from "$AGENT_GITHUB_TOKEN_HELPER" before each operation'
+    assert_includes prompt, "complete successfully and return a nonempty credential"
+    assert_includes prompt, "request narrowly scoped execution approval through the normal Codex mechanism"
+    assert_includes prompt, "Do not reuse a credential acquisition result from a failed restricted-context invocation"
     assert_includes prompt, '"$AGENT_GITHUB_TOKEN_HELPER --force-refresh" and retry the exact same operation once'
+    assert_includes prompt, "approval does not reset or bypass the one-time forced-refresh limit"
     assert_includes prompt, "HTTP 403"
     assert_includes prompt, "not sufficient evidence for forced refresh"
     assert_includes prompt, "Do not refresh again"
@@ -813,6 +817,64 @@ class LauncherTest < Minitest::Test
     refute_includes prompt, @harness.key_file
     refute_includes prompt, LauncherHarness::APP_ID
     refute_includes prompt, LauncherHarness::INSTALLATION_ID
+  end
+
+  def test_generated_fail_closed_credential_example_checks_helper_status_and_output
+    result = @harness.run_app("--issue", "7")
+    assert_success(result, "credential example policy")
+    prompt = @harness.invocation.fetch("args").last
+    example = prompt[/  ```sh\n(.*?)\n  ```/m, 1]
+    refute_nil example, "generated policy should contain a shell example"
+
+    helper = File.join(@harness.root, "synthetic-token-helper")
+    gh = File.join(@harness.root, "fake-bin", "gh")
+    gh_calls = File.join(@harness.root, "gh-calls")
+    File.write(helper, <<~SH)
+      #!/bin/sh
+      printf '%s' "${SYNTHETIC_TOKEN-}"
+      exit "${HELPER_STATUS:-0}"
+    SH
+    FileUtils.chmod(0o755, helper)
+    File.write(gh, <<~SH)
+      #!/bin/sh
+      printf '%s|%s\\n' "$*" "$GH_TOKEN" >> "$GH_CALLS"
+      exit "${GH_STATUS:-0}"
+    SH
+    FileUtils.chmod(0o755, gh)
+
+    run_example = lambda do |extra_env|
+      Open3.capture3(
+        {
+          "AGENT_GITHUB_TOKEN_HELPER" => helper,
+          "GH_CALLS" => gh_calls,
+          "PATH" => "#{File.dirname(gh)}:/usr/bin:/bin",
+          "GH_TOKEN" => "compatibility-canary"
+        }.merge(extra_env),
+        "/bin/bash", "-c", example,
+        unsetenv_others: true
+      )
+    end
+
+    stdout, stderr, status = run_example.call("SYNTHETIC_TOKEN" => "synthetic-token", "GH_STATUS" => "23")
+    assert_equal 23, status.exitstatus
+    assert_empty stdout
+    assert_empty stderr
+    assert_equal "repo view|synthetic-token\n", File.read(gh_calls)
+    refute_includes stdout + stderr, "synthetic-token"
+
+    FileUtils.rm_f(gh_calls)
+    stdout, stderr, status = run_example.call("SYNTHETIC_TOKEN" => "must-not-leak", "HELPER_STATUS" => "7")
+    assert_equal 1, status.exitstatus
+    assert_empty stdout
+    assert_includes stderr, "GitHub credential acquisition failed."
+    refute_includes stdout + stderr, "must-not-leak"
+    refute File.exist?(gh_calls), "gh must not run after helper failure"
+
+    stdout, stderr, status = run_example.call("SYNTHETIC_TOKEN" => "")
+    assert_equal 1, status.exitstatus
+    assert_empty stdout
+    assert_includes stderr, "GitHub credential acquisition failed."
+    refute File.exist?(gh_calls), "gh must not run after empty helper output"
   end
 
   def test_issue_response_validation_rejects_pull_requests_missing_numbers_and_malformed_json
@@ -1459,7 +1521,7 @@ class LauncherTest < Minitest::Test
     helper_result = request.value
     refute helper_result.status.success?
     assert_empty helper_result.stdout
-    assert_match(/GitHub credential (?:session is shutting down|renewal worker is unavailable)/, helper_result.stderr)
+    assert_match(/GitHub credential session is shutting down|Cannot verify or access the GitHub credential renewal worker/, helper_result.stderr)
 
     result = complete_renewable_session(session)
     assert_equal 143, result.status.exitstatus, failure_message("shutdown during blocked renewal", result)
@@ -1638,7 +1700,7 @@ class LauncherTest < Minitest::Test
     unavailable = @harness.run_generated_helper(helper)
     refute unavailable.status.success?
     assert_empty unavailable.stdout
-    assert_includes unavailable.stderr, "GitHub credential renewal worker is unavailable"
+    assert_includes unavailable.stderr, "Cannot verify or access the GitHub credential renewal worker from this execution context"
     refute_includes unavailable.stderr, LauncherHarness::PRIVATE_KEY_CONTENT.strip
     refute_includes unavailable.stderr, @harness.key_file
     FileUtils.rm_f(token_file)
