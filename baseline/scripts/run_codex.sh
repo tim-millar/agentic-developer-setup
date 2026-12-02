@@ -1400,7 +1400,7 @@ fresh_token() {
   printf '%s\n' "$token"
 }
 
-pid="$(worker_pid)" || fail "GitHub credential renewal worker is unavailable."
+pid="$(worker_pid)" || fail "Cannot verify or access the GitHub credential renewal worker from this execution context."
 
 if [[ "$mode" == "default" ]] && token="$(fresh_token)"; then
   printf '%s\n' "$token"
@@ -1418,14 +1418,14 @@ started_at="$(date +%s)"
 deadline=$((started_at + wait_bound))
 
 if [[ "$mode" == "force" ]]; then
-  kill -USR2 "$pid" 2>/dev/null || fail "GitHub credential renewal worker is unavailable."
+  kill -USR2 "$pid" 2>/dev/null || fail "Cannot verify or access the GitHub credential renewal worker from this execution context."
 else
-  kill -USR1 "$pid" 2>/dev/null || fail "GitHub credential renewal worker is unavailable."
+  kill -USR1 "$pid" 2>/dev/null || fail "Cannot verify or access the GitHub credential renewal worker from this execution context."
 fi
 
 while true; do
   [[ ! -e "$shutdown_file" ]] || fail "GitHub credential session is shutting down."
-  pid="$(worker_pid)" || fail "GitHub credential renewal worker is unavailable."
+  pid="$(worker_pid)" || fail "Cannot verify or access the GitHub credential renewal worker from this execution context."
 
   if [[ "$mode" == "default" ]] && token="$(fresh_token)"; then
     printf '%s\n' "$token"
@@ -1934,7 +1934,24 @@ GitHub tool-use policy for this session:
 - Prefer git, gh, and curl with the launcher-managed session credentials.
 - Git authentication obtains a freshness-aware credential automatically through GIT_ASKPASS.
 - For gh and direct GitHub API operations, obtain the authoritative freshness-aware token from "\$AGENT_GITHUB_TOKEN_HELPER" before each operation; launch-time GH_TOKEN, GITHUB_TOKEN, and INSTALL_TOKEN values are compatibility values only.
+- Before invoking an authenticated gh or direct GitHub API operation, require the helper to complete successfully and return a nonempty credential. If acquisition fails or returns empty output, do not invoke the operation, use compatibility or ambient credentials, or expose credential contents.
+- Apply the same successful and nonempty acquisition requirement to the authorised forced-refresh retry.
+- Example for an authenticated gh operation (the subshell keeps the credential out of the surrounding shell):
+  \`\`\`sh
+  (
+    if token="\$("\$AGENT_GITHUB_TOKEN_HELPER")" && [ -n "\$token" ]; then
+      GH_TOKEN="\$token" gh repo view
+    else
+      printf '%s\\n' "GitHub credential acquisition failed." >&2
+      exit 1
+    fi
+  )
+  \`\`\`
+- If an authorised GitHub operation is prevented by credible signs of an execution-context restriction, such as denied process inspection or signalling, restricted network access, DNS failure, or an explicit host indication, treat these as possible context restrictions rather than conclusive proof. Where available and permitted by the effective approval policy, request narrowly scoped execution approval through the normal Codex mechanism for the relevant credential acquisition and GitHub operation.
+- Run credential acquisition and its associated GitHub operation together in a suitable approved execution context. Do not reuse a credential acquisition result from a failed restricted-context invocation. Approval does not change the GitHub App credential or its authority, bypass the sandbox, change persistent permissions, or authorise an otherwise prohibited operation.
+- If approval is unavailable, denied, or the approved operation still fails, stop and report the failure. Do not repeatedly request broader permissions for an unexplained failure.
 - If and only if a helper-derived credential receives a clear authentication failure such as HTTP 401 or an explicit invalid/expired-credential response, obtain one replacement with "\$AGENT_GITHUB_TOKEN_HELPER --force-refresh" and retry the exact same operation once.
+- Execution-context recovery and credential refresh are separate: approval does not reset or bypass the one-time forced-refresh limit, and context, process-permission, DNS, or other connectivity failures do not justify forced refresh.
 - HTTP 403, HTTP 404, permission or policy failures, rate limits, network failures, and generic command failures are not sufficient evidence for forced refresh.
 - If the exact retry fails, stop. Do not refresh again, change the operation, seek GitHub App source credentials, or use ambient developer credentials.
 - GitHub App source credentials remain launcher-only; the helper can request bounded renewal but cannot mint credentials independently.
