@@ -76,6 +76,52 @@ class ManageAdoptionTest < Minitest::Test
     assert_equal result_digest, T.digest(File.binread(@result))
   end
 
+  def test_preview_cli_renders_valid_utf8_in_reviewed_file_content
+    reviewed = File.join(@tmp, "reviewed.md")
+    File.write(reviewed, "The repository’s local rules\n")
+    decisions = [inherited,
+      {"id" => "agent_instructions", "disposition" => "specialised", "content_path" => reviewed,
+       "local_ownership" => ["native rules"], "reviewed" => true}]
+    plan = plan_for(decisions)
+    plan_before = File.binread(@plan)
+    source_before = tree(@source)
+    target_before = tree(@target)
+
+    output = cli("preview", @plan)
+
+    assert output.valid_encoding?
+    assert_includes output, "The repository’s local rules"
+    assert_includes output, "--- a/AGENTS.md"
+    assert_includes output, "+++ b/AGENTS.md"
+    assert_includes output, "+The repository’s local rules"
+    assert_includes output, "Applicability: applicable"
+    assert_equal plan_before, File.binread(@plan)
+    assert_equal plan["plan_id"], read(@plan)["plan_id"]
+    assert_equal source_before, tree(@source)
+    assert_equal target_before, tree(@target)
+  end
+
+  def test_preview_diff_renders_utf8_on_both_sides
+    preview = A::Preview.allocate
+    output = preview.send(:diff, "notes.md", "Existing repository’s rule\n".b, "Updated repository’s rule\n".b)
+
+    assert output.valid_encoding?
+    assert_includes output, "-Existing repository’s rule"
+    assert_includes output, "+Updated repository’s rule"
+  end
+
+  def test_preview_diff_summarises_invalid_utf8_and_nul_bytes
+    preview = A::Preview.allocate
+    ["invalid \xFF\n".b, "nul\0byte\n".b].each do |content|
+      output = preview.send(:diff, "binary.dat", "".b, content)
+
+      assert_includes output, "Binary/non-text: binary.dat; 0 -> #{content.bytesize} bytes"
+      assert_includes output, T.digest("".b)
+      assert_includes output, T.digest(content)
+      refute_includes output.b, content
+    end
+  end
+
   def test_workspace_mapping_and_canonical_metadata_location
     plan = plan_for([inherited], scope: "apps/storefront")
     apply(plan)
