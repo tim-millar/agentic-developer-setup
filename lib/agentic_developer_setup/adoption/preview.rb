@@ -82,8 +82,10 @@ module AgenticDeveloperSetup
           return "Binary/non-text: #{path}; #{before.bytesize} -> #{after.bytesize} bytes; #{digest(before)} -> #{digest(after)}"
         end
         # Emit a deterministic full-context unified hunk without running external code.
-        old_lines = before.lines
-        new_lines = after.lines
+        old_text = before.dup.force_encoding(Encoding::UTF_8)
+        new_text = after.dup.force_encoding(Encoding::UTF_8)
+        old_lines = old_text.lines
+        new_lines = new_text.lines
         result = ["--- a/#{path}", "+++ b/#{path}", "@@ -#{old_lines.empty? ? 0 : 1},#{old_lines.length} +#{new_lines.empty? ? 0 : 1},#{new_lines.length} @@"]
         [["-", old_lines], ["+", new_lines]].each do |prefix, lines|
           lines.each do |line|
