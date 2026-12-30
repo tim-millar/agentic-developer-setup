@@ -637,36 +637,52 @@ module AgentRunOutcomes
 
       errors = []
       exact_numbers = []
+      exact_observations = Hash.new { |hash, key| hash[key] = [] }
       if finish_sha
         associated = @github.api("repos/#{repository}/commits/#{finish_sha}/pulls?per_page=100", paginate: true, accept: "application/vnd.github+json")
         if associated.error
           errors << associated.error
         else
-          exact_numbers.concat(flatten_pages(associated.value).filter_map { |pr| pr["number"] })
+          flatten_pages(associated.value).each do |pr|
+            next unless pr.is_a?(Hash) && pr["number"]
+            exact_numbers << pr["number"]
+            exact_observations[pr["number"]] << pr
+          end
         end
       end
       pulls.each do |pr|
-        exact_numbers << pr["number"] if finish_sha && pr.dig("head", "sha") == finish_sha
+        if finish_sha && pr.dig("head", "sha") == finish_sha
+          exact_numbers << pr["number"]
+          exact_observations[pr["number"]] << pr
+        end
       end
       exact_numbers.compact!
       exact_numbers.uniq!
 
-      exact_candidates = exact_numbers.map { |number| pulls.find { |item| item["number"] == number } }
-      excluded_exact_numbers = []
-      indeterminate_exact_numbers = []
-      exact_candidates.each_with_index do |pr, index|
-        unless pr
-          indeterminate_exact_numbers << exact_numbers[index]
-          next
-        end
-        merged_at = parse_time(pr["merged_at"])
-        started_at = parse_time(run.dig("timing", "run_started_at"))
-        if merged_at && started_at && merged_at < started_at
-          excluded_exact_numbers << exact_numbers[index]
-        elsif pr["merged"] == true && !merged_at
-          indeterminate_exact_numbers << exact_numbers[index]
-        end
+      exact_numbers.each do |number|
+        listed = pulls.find { |item| item["number"] == number }
+        exact_observations[number] << listed if listed
       end
+      old_associations = Array(previous&.dig("correlation", "associations"))
+      old_records = Array(previous&.dig("pull_requests"))
+      lifecycle = {}
+      (exact_numbers + old_associations.filter_map { |item| item["number"] if item["repository"]&.casecmp?(repository) }).uniq.each do |number|
+        sources = exact_observations[number].dup
+        old_record = old_records.find { |item| item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == number }
+        sources << old_record["current"] if old_record
+        assessed = sources.map { |source| lifecycle_eligibility(source, run) }
+        status = assessed.include?(:incompatible) ? :incompatible : (assessed.include?(:eligible) ? :eligible : :indeterminate)
+        if status == :indeterminate
+          details = @github.api("repos/#{repository}/pulls/#{number}")
+          errors << details.error if details.error
+          detailed_status = lifecycle_eligibility(details.value, run) if details.value.is_a?(Hash)
+          status = :incompatible if detailed_status == :incompatible
+          status = :eligible if detailed_status == :eligible && status != :incompatible
+        end
+        lifecycle[number] = status
+      end
+      excluded_exact_numbers = exact_numbers.select { |number| lifecycle[number] == :incompatible }
+      indeterminate_exact_numbers = exact_numbers.select { |number| lifecycle[number] == :indeterminate }
       eligible_exact_numbers = exact_numbers - excluded_exact_numbers - indeterminate_exact_numbers
 
       branch_candidates = []
@@ -675,6 +691,12 @@ module AgentRunOutcomes
         pulls.each do |pr|
           next unless pr.dig("head", "repo", "full_name")&.casecmp?(repository)
           next unless pr.dig("head", "ref") == finish_branch
+          eligibility = lifecycle[pr["number"]] || lifecycle_eligibility(pr, run)
+          next if eligibility == :incompatible
+          if eligibility == :indeterminate
+            indeterminate_candidates << pr
+            next
+          end
           compatibility, compatibility_error = temporal_compatibility(pr, run)
           if compatibility == :compatible
             branch_candidates << pr
@@ -706,14 +728,10 @@ module AgentRunOutcomes
         candidate(pr, evidence)
       end)
 
-      old_associations = Array(previous&.dig("correlation", "associations"))
-      invalid_numbers = excluded_exact_numbers + old_associations.filter_map do |association|
-        next unless association["repository"]&.casecmp?(repository)
-        pr_record = Array(previous&.dig("pull_requests")).find { |item| item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == association["number"] }
-        merged_at = parse_time(pr_record&.dig("current", "merged_at"))
-        started_at = parse_time(run.dig("timing", "run_started_at"))
-        association["number"] if merged_at && started_at && merged_at < started_at
-      end
+      invalid_numbers = (excluded_exact_numbers + old_associations.filter_map do |association|
+        association["number"] if association["repository"]&.casecmp?(repository) && lifecycle[association["number"]] == :incompatible
+      end).uniq
+      establishing.reject! { |number, _method| invalid_numbers.include?(number) || indeterminate_exact_numbers.include?(number) }
       old_associations = old_associations.reject { |association| invalid_numbers.include?(association["number"]) }
       new_associations = establishing.map do |number, method|
         old = old_associations.find { |association| association["repository"]&.casecmp?(repository) && association["number"] == number }
@@ -728,6 +746,7 @@ module AgentRunOutcomes
         }
       end
       associations = merge_associations(old_associations, new_associations)
+      unresolved_lifecycle = indeterminate_exact_numbers.any? || indeterminate_candidates.any?
       state = if associations.any?
         "matched"
       elsif branch_candidates.length > 1
@@ -742,16 +761,42 @@ module AgentRunOutcomes
       outcome["correlation"] = {"state" => state, "associations" => associations, "candidates" => candidates}
 
       pr_records = Array(outcome["pull_requests"]).reject { |item| item.dig("identity", "repository")&.casecmp?(repository) && invalid_numbers.include?(item.dig("identity", "number")) }
+      observed_associations = []
       associations.each do |association|
         old = pr_records.find { |item| item["identity"].is_a?(Hash) && item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == association["number"] }
         observed, observed_errors = observe_pull(association, old)
         errors.concat(observed_errors)
         pr_records = pr_records.reject { |item| item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == association["number"] }
-        pr_records << observed
+        if lifecycle_eligibility(observed["current"], run) == :incompatible
+          invalid_numbers << association["number"]
+        else
+          observed_associations << association
+          pr_records << observed
+        end
       end
+      associations = observed_associations
+      state = if associations.any?
+        "matched"
+      elsif branch_candidates.length > 1
+        "ambiguous"
+      elsif unresolved_lifecycle
+        "unavailable"
+      elsif errors.any?
+        "unavailable"
+      else
+        "unmatched"
+      end
+      outcome["correlation"]["state"] = state
+      outcome["correlation"]["associations"] = associations
       outcome["pull_requests"] = pr_records.sort_by { |item| [item.dig("identity", "repository").to_s, item.dig("identity", "number").to_i] }
       reconciliation = outcome["reconciliation"]
-      reconciliation["observation_state"] = errors.empty? ? "complete" : ((associations.any? || candidates.any?) ? "partial" : "unavailable")
+      reconciliation["observation_state"] = if unresolved_lifecycle
+        associations.any? ? "partial" : "unavailable"
+      elsif errors.empty?
+        "complete"
+      else
+        (associations.any? || candidates.any?) ? "partial" : "unavailable"
+      end
       reconciliation["last_successful_at"] = timestamp(@now) unless reconciliation["observation_state"] == "unavailable"
       reconciliation["last_error"] = errors.first && safe_error(errors.first)
     end
@@ -785,6 +830,20 @@ module AgentRunOutcomes
         end
       end
       [open_since && open_since <= finished ? :compatible : :incompatible, nil]
+    end
+
+    def lifecycle_eligibility(pr, run)
+      return :indeterminate unless pr.is_a?(Hash)
+      started = parse_time(run.dig("timing", "run_started_at"))
+      return :indeterminate unless started
+      merged_at = parse_time(pr["merged_at"])
+      return merged_at < started ? :incompatible : :eligible if merged_at
+      lifecycle = pr["lifecycle"]
+      return :eligible if pr["state"] == "open" || lifecycle == "open"
+      return :eligible if pr["state"] == "closed" && pr["merged"] == false
+      return :eligible if lifecycle == "closed_unmerged"
+      return :indeterminate if pr["state"] == "closed" || lifecycle == "merged" || pr["merged"] == true
+      :indeterminate
     end
 
     def task_issue_number(run)
