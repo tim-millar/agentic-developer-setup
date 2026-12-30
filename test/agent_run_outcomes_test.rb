@@ -69,6 +69,27 @@ class AgentRunOutcomesTest < Minitest::Test
     assert status.success?, "#{stdout}\n#{stderr}"
   end
 
+  def test_pre_run_merged_exact_candidate_is_removed_and_branch_fallback_is_allowed
+    run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57", started_at: "2026-01-01T10:00:00.000Z")
+    historical = pr(number: 42, head_sha: SHA_A, head_ref: "old", state: "closed", merged: true)
+    historical["merged_at"] = "2026-01-01T09:30:00.000Z"
+    historical["closed_at"] = historical["merged_at"]
+    eligible = pr(number: 43, head_sha: SHA_B, head_ref: "issue-57")
+    write_fixtures(
+      pulls_endpoint => [[historical, eligible]],
+      commit_pulls_endpoint(SHA_A) => [[historical]],
+      pr_endpoint(43) => eligible,
+      commits_endpoint(43) => [[{"sha" => SHA_B}]],
+      timeline_endpoint(43) => [[]], reviews_endpoint(43) => [[]],
+      checks_endpoint(SHA_B) => [{"check_runs" => []}], statuses_endpoint(SHA_B) => [[]]
+    )
+
+    assert reconcile("--run", run_id).status.success?
+    outcome = read_outcome(run_id)
+    assert_equal [43], outcome.dig("correlation", "associations").map { |item| item["number"] }
+    assert_equal [43], outcome.fetch("pull_requests").map { |item| item.dig("identity", "number") }
+  end
+
   def test_later_api_omissions_do_not_erase_association_or_history
     run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57")
     write_fixtures(full_fixtures)

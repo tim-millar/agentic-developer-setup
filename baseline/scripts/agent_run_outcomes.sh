@@ -651,9 +651,27 @@ module AgentRunOutcomes
       exact_numbers.compact!
       exact_numbers.uniq!
 
+      exact_candidates = exact_numbers.map { |number| pulls.find { |item| item["number"] == number } }
+      excluded_exact_numbers = []
+      indeterminate_exact_numbers = []
+      exact_candidates.each_with_index do |pr, index|
+        unless pr
+          indeterminate_exact_numbers << exact_numbers[index]
+          next
+        end
+        merged_at = parse_time(pr["merged_at"])
+        started_at = parse_time(run.dig("timing", "run_started_at"))
+        if merged_at && started_at && merged_at < started_at
+          excluded_exact_numbers << exact_numbers[index]
+        elsif pr["merged"] == true && !merged_at
+          indeterminate_exact_numbers << exact_numbers[index]
+        end
+      end
+      eligible_exact_numbers = exact_numbers - excluded_exact_numbers - indeterminate_exact_numbers
+
       branch_candidates = []
       indeterminate_candidates = []
-      if exact_numbers.empty? && finish_branch
+      if eligible_exact_numbers.empty? && indeterminate_exact_numbers.empty? && finish_branch
         pulls.each do |pr|
           next unless pr.dig("head", "repo", "full_name")&.casecmp?(repository)
           next unless pr.dig("head", "ref") == finish_branch
@@ -667,7 +685,7 @@ module AgentRunOutcomes
         end
       end
 
-      establishing = exact_numbers.map do |number|
+      establishing = eligible_exact_numbers.map do |number|
         pr = pulls.find { |item| item["number"] == number } || {"number" => number}
         method = pr.dig("head", "sha") == finish_sha ? "finish_head_equals_pr_head" : "finish_head_in_pr_commits"
         [number, method]
@@ -689,6 +707,14 @@ module AgentRunOutcomes
       end)
 
       old_associations = Array(previous&.dig("correlation", "associations"))
+      invalid_numbers = excluded_exact_numbers + old_associations.filter_map do |association|
+        next unless association["repository"]&.casecmp?(repository)
+        pr_record = Array(previous&.dig("pull_requests")).find { |item| item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == association["number"] }
+        merged_at = parse_time(pr_record&.dig("current", "merged_at"))
+        started_at = parse_time(run.dig("timing", "run_started_at"))
+        association["number"] if merged_at && started_at && merged_at < started_at
+      end
+      old_associations = old_associations.reject { |association| invalid_numbers.include?(association["number"]) }
       new_associations = establishing.map do |number, method|
         old = old_associations.find { |association| association["repository"]&.casecmp?(repository) && association["number"] == number }
         methods = (Array(old&.dig("established_by")) + [method]).uniq.sort
@@ -715,7 +741,7 @@ module AgentRunOutcomes
       end
       outcome["correlation"] = {"state" => state, "associations" => associations, "candidates" => candidates}
 
-      pr_records = Array(outcome["pull_requests"])
+      pr_records = Array(outcome["pull_requests"]).reject { |item| item.dig("identity", "repository")&.casecmp?(repository) && invalid_numbers.include?(item.dig("identity", "number")) }
       associations.each do |association|
         old = pr_records.find { |item| item["identity"].is_a?(Hash) && item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == association["number"] }
         observed, observed_errors = observe_pull(association, old)
