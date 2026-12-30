@@ -659,22 +659,22 @@ module AgentRunOutcomes
       exact_numbers.compact!
       exact_numbers.uniq!
 
-      exact_numbers.each do |number|
-        listed = pulls.find { |item| item["number"] == number }
-        exact_observations[number] << listed if listed
-      end
       old_associations = Array(previous&.dig("correlation", "associations"))
       old_records = Array(previous&.dig("pull_requests"))
+      detailed_observations = {}
       lifecycle = {}
       (exact_numbers + old_associations.filter_map { |item| item["number"] if item["repository"]&.casecmp?(repository) }).uniq.each do |number|
         sources = exact_observations[number].dup
+        listed = pulls.find { |item| item["number"] == number }
+        sources << listed if listed
         old_record = old_records.find { |item| item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == number }
         sources << old_record["current"] if old_record
         assessed = sources.map { |source| lifecycle_eligibility(source, run) }
         status = assessed.include?(:incompatible) ? :incompatible : (assessed.include?(:eligible) ? :eligible : :indeterminate)
-        if status == :indeterminate
+        if exact_numbers.include?(number) || status == :indeterminate
           details = @github.api("repos/#{repository}/pulls/#{number}")
           errors << details.error if details.error
+          detailed_observations[number] = details.value if details.value.is_a?(Hash)
           detailed_status = lifecycle_eligibility(details.value, run) if details.value.is_a?(Hash)
           status = :incompatible if detailed_status == :incompatible
           status = :eligible if detailed_status == :eligible && status != :incompatible
@@ -692,6 +692,13 @@ module AgentRunOutcomes
           next unless pr.dig("head", "repo", "full_name")&.casecmp?(repository)
           next unless pr.dig("head", "ref") == finish_branch
           eligibility = lifecycle[pr["number"]] || lifecycle_eligibility(pr, run)
+          if eligibility == :indeterminate && !detailed_observations.key?(pr["number"])
+            details = @github.api("repos/#{repository}/pulls/#{pr["number"]}")
+            errors << details.error if details.error
+            detailed_observations[pr["number"]] = details.value if details.value.is_a?(Hash)
+            detailed_status = lifecycle_eligibility(details.value, run) if details.value.is_a?(Hash)
+            eligibility = detailed_status if detailed_status
+          end
           next if eligibility == :incompatible
           if eligibility == :indeterminate
             indeterminate_candidates << pr
@@ -764,7 +771,7 @@ module AgentRunOutcomes
       observed_associations = []
       associations.each do |association|
         old = pr_records.find { |item| item["identity"].is_a?(Hash) && item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == association["number"] }
-        observed, observed_errors = observe_pull(association, old)
+        observed, observed_errors = observe_pull(association, old, details: detailed_observations[association["number"]])
         errors.concat(observed_errors)
         pr_records = pr_records.reject { |item| item.dig("identity", "repository")&.casecmp?(repository) && item.dig("identity", "number") == association["number"] }
         if lifecycle_eligibility(observed["current"], run) == :incompatible
@@ -840,7 +847,7 @@ module AgentRunOutcomes
       return merged_at < started ? :incompatible : :eligible if merged_at
       lifecycle = pr["lifecycle"]
       return :eligible if pr["state"] == "open" || lifecycle == "open"
-      return :eligible if pr["state"] == "closed" && pr["merged"] == false
+      return :eligible if pr["state"] == "closed" && (pr["merged"] == false || (pr.key?("merged_at") && pr["merged_at"].nil? && pr["merged"] != true))
       return :eligible if lifecycle == "closed_unmerged"
       return :indeterminate if pr["state"] == "closed" || lifecycle == "merged" || pr["merged"] == true
       :indeterminate
@@ -902,14 +909,14 @@ module AgentRunOutcomes
       merged.values.sort_by { |item| [item["repository"].downcase, item["number"]] }
     end
 
-    def observe_pull(association, old)
+    def observe_pull(association, old, details: nil)
       errors = []
       number = association["number"]
       details_errors = []
       commit_errors = []
       timeline_errors = []
       review_errors = []
-      details = required_api("repos/#{repository}/pulls/#{number}", details_errors)
+      details ||= required_api("repos/#{repository}/pulls/#{number}", details_errors)
       current = details ? normalize_current(details) : old&.dig("current") || unavailable_current
       commits = optional_collection("repos/#{repository}/pulls/#{number}/commits?per_page=100", commit_errors)
       timeline = optional_collection("repos/#{repository}/issues/#{number}/timeline?per_page=100", timeline_errors, accept: "application/vnd.github+json")
@@ -960,7 +967,7 @@ module AgentRunOutcomes
     def normalize_current(pr)
       lifecycle = if pr["merged_at"] || pr["merged"]
         "merged"
-      elsif pr["state"] == "closed"
+      elsif pr["state"] == "closed" && (pr["merged"] == false || (pr.key?("merged_at") && pr["merged_at"].nil? && pr["merged"] != true))
         "closed_unmerged"
       elsif pr["state"] == "open"
         "open"
