@@ -69,6 +69,160 @@ class AgentRunOutcomesTest < Minitest::Test
     assert status.success?, "#{stdout}\n#{stderr}"
   end
 
+  def test_pre_run_merged_exact_candidate_is_removed_and_branch_fallback_is_allowed
+    run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57", started_at: "2026-01-01T10:00:00.000Z")
+    historical = pr(number: 42, head_sha: SHA_B, head_ref: "issue-57", state: "closed", merged: true)
+    historical["merged_at"] = "2026-01-01T09:30:00.000Z"
+    historical["closed_at"] = historical["merged_at"]
+    eligible = pr(number: 43, head_sha: SHA_B, head_ref: "issue-57")
+    write_fixtures(
+      pulls_endpoint => [[historical, eligible]],
+      commit_pulls_endpoint(SHA_A) => [[historical]],
+      pr_endpoint(43) => eligible,
+      commits_endpoint(43) => [[{"sha" => SHA_B}]],
+      timeline_endpoint(43) => [[]], reviews_endpoint(43) => [[]],
+      checks_endpoint(SHA_B) => [{"check_runs" => []}], statuses_endpoint(SHA_B) => [[]]
+    )
+
+    assert reconcile("--run", run_id).status.success?
+    outcome = read_outcome(run_id)
+    assert_equal [43], outcome.dig("correlation", "associations").map { |item| item["number"] }
+    assert_equal [43], outcome.fetch("pull_requests").map { |item| item.dig("identity", "number") }
+  end
+
+  def test_pre_run_merge_excludes_branch_reuse_and_current_lifecycle_invalidates_retained_association
+    run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57")
+    original = pr(number: 42, head_sha: SHA_A, head_ref: "issue-57")
+    write_fixtures(observation_fixtures(original, commits: [SHA_A]))
+    assert reconcile("--run", run_id).status.success?
+    assert_equal [42], read_outcome(run_id).dig("correlation", "associations").map { |item| item["number"] }
+
+    merged = pr(number: 42, head_sha: SHA_B, head_ref: "issue-57", state: "closed", merged: true)
+    merged["merged_at"] = "2026-01-01T09:30:00.000Z"
+    merged["closed_at"] = "2026-01-01T09:30:00.000Z"
+    write_fixtures(
+      pulls_endpoint => [[merged]], commit_pulls_endpoint(SHA_A) => [[]],
+      pr_endpoint(42) => {"__error" => "HTTP 503 detail unavailable", "__status" => 1},
+      commits_endpoint(42) => [[{"sha" => SHA_B}]], timeline_endpoint(42) => [[]], reviews_endpoint(42) => [[]],
+      checks_endpoint(SHA_B) => [{"check_runs" => []}], statuses_endpoint(SHA_B) => [[]]
+    )
+    assert reconcile("--run", run_id).status.success?
+    outcome = read_outcome(run_id)
+    assert_equal "unmatched", outcome.dig("correlation", "state")
+    assert_equal "complete", outcome.dig("reconciliation", "observation_state")
+    assert_equal "active", outcome.dig("reconciliation", "automatic_state")
+    assert_empty outcome.dig("correlation", "associations")
+    assert_empty outcome.fetch("pull_requests")
+    stdout, stderr, status = Open3.capture3(RbConfig.ruby, VALIDATOR, File.join(@telemetry, run_id, "outcome.json"))
+    assert status.success?, "#{stdout}\n#{stderr}"
+
+    write_fixtures(pulls_endpoint => [[]], commit_pulls_endpoint(SHA_A) => [[]])
+    assert reconcile("--run", run_id).status.success?
+    assert_empty read_outcome(run_id).dig("correlation", "associations")
+    assert_empty read_outcome(run_id).fetch("pull_requests")
+  end
+
+  def test_detailed_exact_exclusion_allows_eligible_branch_fallback
+    run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57", started_at: "2026-01-01T10:00:00.000Z")
+    exact = pr(number: 42, head_sha: SHA_B, head_ref: "issue-57")
+    exact_detail = pr(number: 42, head_sha: SHA_B, head_ref: "issue-57", state: "closed", merged: true)
+    exact_detail["merged_at"] = "2026-01-01T09:30:00.000Z"
+    exact_detail["closed_at"] = exact_detail["merged_at"]
+    branch = pr(number: 43, head_sha: "d" * 40, head_ref: "issue-57")
+    write_fixtures(
+      pulls_endpoint => [[exact, branch]], commit_pulls_endpoint(SHA_A) => [[exact]],
+      pr_endpoint(42) => exact_detail, pr_endpoint(43) => branch,
+      commits_endpoint(43) => [[{"sha" => "d" * 40}]], timeline_endpoint(43) => [[]], reviews_endpoint(43) => [[]],
+      checks_endpoint("d" * 40) => [{"check_runs" => []}], statuses_endpoint("d" * 40) => [[]]
+    )
+    assert reconcile("--run", run_id).status.success?
+    outcome = read_outcome(run_id)
+    assert_equal [43], outcome.dig("correlation", "associations").map { |item| item["number"] }
+    assert_equal [43], outcome.fetch("pull_requests").map { |item| item.dig("identity", "number") }
+  end
+
+  def test_closed_unmerged_listing_without_merged_boolean_keeps_branch_temporal_rules
+    run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57")
+    closed = pr(number: 42, head_sha: SHA_B, head_ref: "issue-57", state: "closed")
+    closed.delete("merged")
+    closed["merged_at"] = nil
+    closed["closed_at"] = "2026-01-01T09:30:00.000Z"
+    detail = closed.merge("merged" => false)
+    write_fixtures(
+      pulls_endpoint => [[closed]], commit_pulls_endpoint(SHA_A) => [[]], pr_endpoint(42) => detail,
+      timeline_endpoint(42) => [[{"event" => "reopened", "created_at" => "2026-01-01T10:05:00.000Z"}]],
+      commits_endpoint(42) => [[{"sha" => SHA_B}]], reviews_endpoint(42) => [[]],
+      checks_endpoint(SHA_B) => [{"check_runs" => []}], statuses_endpoint(SHA_B) => [[]]
+    )
+    assert reconcile("--run", run_id).status.success?
+    outcome = read_outcome(run_id)
+    assert_equal [42], outcome.dig("correlation", "associations").map { |item| item["number"] }
+    assert_equal "matched", outcome.dig("correlation", "state")
+  end
+
+  def test_merge_at_run_start_does_not_trigger_pre_run_exclusion
+    run_id = create_run(finish_sha: SHA_A, started_at: "2026-01-01T10:00:00.000Z")
+    at_start = pr(number: 42, head_sha: SHA_B, state: "closed", merged: true)
+    at_start["merged_at"] = "2026-01-01T10:00:00.000Z"
+    at_start["closed_at"] = at_start["merged_at"]
+    write_fixtures(
+      pulls_endpoint => [[at_start]], commit_pulls_endpoint(SHA_A) => [[at_start]],
+      pr_endpoint(42) => at_start, commits_endpoint(42) => [[{"sha" => SHA_A}]],
+      timeline_endpoint(42) => [[]], reviews_endpoint(42) => [[]],
+      checks_endpoint(SHA_A) => [{"check_runs" => []}], statuses_endpoint(SHA_A) => [[]],
+      checks_endpoint(SHA_B) => [{"check_runs" => []}], statuses_endpoint(SHA_B) => [[]]
+    )
+    assert reconcile("--run", run_id).status.success?
+    assert_equal [42], read_outcome(run_id).dig("correlation", "associations").map { |item| item["number"] }
+  end
+
+  def test_invalid_retained_association_is_removed_without_erasing_valid_sibling
+    run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57")
+    first = pr(number: 42, head_sha: SHA_A, head_ref: "issue-57")
+    second = pr(number: 43, head_sha: SHA_B, head_ref: "issue-57")
+    write_fixtures(
+      pulls_endpoint => [[first, second]], commit_pulls_endpoint(SHA_A) => [[first, second]],
+      pr_endpoint(42) => first, pr_endpoint(43) => second,
+      commits_endpoint(42) => [[{"sha" => SHA_A}]], commits_endpoint(43) => [[{"sha" => SHA_B}]],
+      timeline_endpoint(42) => [[]], timeline_endpoint(43) => [[]],
+      reviews_endpoint(42) => [[]], reviews_endpoint(43) => [[]],
+      checks_endpoint(SHA_A) => [{"check_runs" => []}], statuses_endpoint(SHA_A) => [[]],
+      checks_endpoint(SHA_B) => [{"check_runs" => []}], statuses_endpoint(SHA_B) => [[]]
+    )
+    assert reconcile("--run", run_id).status.success?
+    assert_equal [42, 43], read_outcome(run_id).dig("correlation", "associations").map { |item| item["number"] }
+
+    merged = pr(number: 42, head_sha: SHA_A, head_ref: "issue-57", state: "closed", merged: true)
+    merged["merged_at"] = "2026-01-01T09:30:00.000Z"
+    merged["closed_at"] = merged["merged_at"]
+    write_fixtures(
+      pulls_endpoint => [[merged, second]], commit_pulls_endpoint(SHA_A) => [[merged, second]],
+      pr_endpoint(42) => merged, pr_endpoint(43) => second,
+      commits_endpoint(43) => [[{"sha" => SHA_B}]], timeline_endpoint(43) => [[]], reviews_endpoint(43) => [[]],
+      checks_endpoint(SHA_B) => [{"check_runs" => []}], statuses_endpoint(SHA_B) => [[]]
+    )
+    assert reconcile("--run", run_id).status.success?
+    outcome = read_outcome(run_id)
+    assert_equal [43], outcome.dig("correlation", "associations").map { |item| item["number"] }
+    assert_equal [43], outcome.fetch("pull_requests").map { |item| item.dig("identity", "number") }
+  end
+
+  def test_incomplete_exact_lifecycle_keeps_uncertainty_and_blocks_branch_fallback
+    run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57")
+    eligible_branch = pr(number: 43, head_sha: SHA_B, head_ref: "issue-57")
+    incomplete_exact = {"number" => 42, "head" => {"sha" => SHA_B, "ref" => "other", "repo" => {"full_name" => REPOSITORY}}}
+    detail_incomplete = {"number" => 42, "head" => {"sha" => SHA_B, "ref" => "other", "repo" => {"full_name" => REPOSITORY}}}
+    write_fixtures(
+      pulls_endpoint => [[eligible_branch]], commit_pulls_endpoint(SHA_A) => [[incomplete_exact]],
+      pr_endpoint(42) => detail_incomplete, timeline_endpoint(43) => [[]]
+    )
+    assert reconcile("--run", run_id).status.success?
+    outcome = read_outcome(run_id)
+    assert_equal "unavailable", outcome.dig("correlation", "state")
+    assert_equal "unavailable", outcome.dig("reconciliation", "observation_state")
+    assert_empty outcome.dig("correlation", "associations")
+  end
+
   def test_later_api_omissions_do_not_erase_association_or_history
     run_id = create_run(finish_sha: SHA_A, finish_branch: "issue-57")
     write_fixtures(full_fixtures)
