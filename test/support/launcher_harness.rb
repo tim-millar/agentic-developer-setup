@@ -866,6 +866,8 @@ class LauncherHarness
         end
       end
 
+      warn ENV.fetch("FAKE_WORKLOAD_STDERR_MARKER") if ENV["FAKE_WORKLOAD_STDERR_MARKER"]
+
       if ENV["FAKE_CODEX_WAIT"] == "1"
         Signal.trap("INT") do
           File.open(ENV.fetch("FAKE_SIGNAL_LOG"), "a", 0o600) { |file| file.puts("INT") }

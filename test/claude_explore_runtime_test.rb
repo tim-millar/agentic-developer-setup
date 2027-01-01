@@ -743,10 +743,18 @@ class ClaudeExploreRuntimeTest < Minitest::Test
     File.write(installed, "#!/bin/sh\nexit 44\n")
     File.chmod(0o700, installed)
 
-    _stdout, stderr, status = @harness.runtime(extra_env: {"FAKE_CLAUDE_EXIT" => "19"})
+    trusted_tools = @harness.protected_host_directory("claude-reconciliation-tools-")
+    @harness.write_executable(File.join(trusted_tools, "gh"), "#!/bin/sh\nexit 0\n")
+    _stdout, stderr, status = @harness.runtime(extra_env: {
+      "PATH" => [trusted_tools, @harness.env.fetch("PATH")].join(File::PATH_SEPARATOR),
+      "FAKE_CLAUDE_EXIT" => "19",
+      "FAKE_WORKLOAD_STDERR_MARKER" => "FAKE_CLAUDE_WORKLOAD_STARTED"
+    })
 
     assert_equal 19, status.exitstatus
-    assert_equal 1, stderr.scan("AGENT_OUTCOME_WARNING:").length
+    refute_includes stderr, "no trusted GitHub CLI (gh) executable found"
+    assert_operator stderr.index("FAKE_CLAUDE_WORKLOAD_STARTED"), :>=, 0
+    assert_includes stderr, "AGENT_OUTCOME_WARNING: current-run outcome reconciliation was unavailable"
   end
 
   def test_claude_usage_collection_owns_only_logs_and_retains_failed_run_evidence
@@ -874,6 +882,7 @@ class ClaudeExploreRuntimeTest < Minitest::Test
 
     assert status.success?, stderr
     selections = File.readlines(log, chomp: true)
+    refute_includes stderr, "no trusted GitHub CLI (gh) executable found"
     expected = "#{File.realpath(File.join(trusted_tools, "gh"))}|#{File.realpath(File.join(trusted_tools, "ruby"))}"
     assert_equal [expected, expected], selections
   end
@@ -954,10 +963,11 @@ class ClaudeExploreRuntimeTest < Minitest::Test
       exit 44
     SH
     File.chmod(0o700, installed)
+    safe_path = @harness.protected_host_path_without("gh")
 
     _stdout, stderr, status = @harness.runtime(
       extra_env: {
-        "PATH" => unsafe_tools,
+        "PATH" => [unsafe_tools, safe_path].join(File::PATH_SEPARATOR),
         "AGENT_GITHUB_TOKEN_HELPER" => File.join(unsafe_tools, "token-helper"),
         "FAKE_UNSAFE_OUTCOME_MARKER" => marker,
         "FAKE_CLAUDE_EXIT" => "19"
@@ -965,8 +975,67 @@ class ClaudeExploreRuntimeTest < Minitest::Test
     )
 
     assert_equal 19, status.exitstatus
-    assert_equal 1, stderr.scan("AGENT_OUTCOME_WARNING:").length
+    assert_equal 1, stderr.scan("no trusted GitHub CLI (gh) executable found").length
+    assert_includes stderr, "AGENT_OUTCOME_WARNING: current-run outcome reconciliation was unavailable"
     refute File.exist?(marker), "temporary outcome authority was executed"
+  end
+
+  def test_missing_trusted_gh_warns_once_and_preserves_workload_status
+    @harness.cleanup
+    @harness = ClaudeExploreHarness.new(telemetry: true)
+    prepare_runtime!
+    untrusted_tools = File.join(@harness.root, "untrusted-gh")
+    FileUtils.mkdir_p(untrusted_tools)
+    marker = File.join(@harness.root, "untrusted-gh-invoked")
+    @harness.write_executable(File.join(untrusted_tools, "gh"), "#!/bin/sh\n: > #{Shellwords.escape(marker)}\nexit 0\n")
+    safe_path = @harness.protected_host_path_without("gh")
+
+    _stdout, stderr, status = @harness.runtime(extra_env: {
+      "PATH" => [untrusted_tools, safe_path].join(File::PATH_SEPARATOR),
+      "FAKE_CLAUDE_EXIT" => "19",
+      "FAKE_WORKLOAD_STDERR_MARKER" => "FAKE_CLAUDE_WORKLOAD_STARTED"
+    })
+
+    assert_equal 19, status.exitstatus
+    warning = "AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found"
+    assert_equal 1, stderr.scan(warning).length
+    assert_operator stderr.index(warning), :<, stderr.index("FAKE_CLAUDE_WORKLOAD_STARTED")
+    refute File.exist?(marker), "untrusted gh was invoked"
+  end
+
+  def test_disabled_telemetry_does_not_warn_when_trusted_gh_is_unavailable
+    @harness.cleanup
+    @harness = ClaudeExploreHarness.new(telemetry: false)
+    prepare_runtime!
+    safe_path = @harness.protected_host_path_without("gh")
+
+    _stdout, stderr, status = @harness.runtime(extra_env: {"PATH" => safe_path})
+
+    assert status.success?, stderr
+    refute_includes stderr, "no trusted GitHub CLI (gh) executable found"
+  end
+
+  def test_inactive_telemetry_with_retained_run_id_does_not_warn_about_trusted_gh
+    @harness.cleanup
+    @harness = ClaudeExploreHarness.new(telemetry: true)
+    prepare_runtime!
+    original = 'agent_telemetry_start claude-code agent-development-framework/claude-explore "$CLAUDE_EXPLORE_RUNTIME_VERSION" "$RUNTIME_ROOT/bin/ads-claude-explore" "$TELEMETRY_REPO_ROOT"'
+    marker = File.join(@harness.root, "inactive-telemetry-state")
+    replacement = <<~SH.strip
+      agent_telemetry_write_record() { return 1; }
+      #{original}
+      printf '%s|%s\\n' "$AGENT_TELEMETRY_ACTIVE" "$AGENT_TELEMETRY_RUN_ID" > #{Shellwords.escape(marker)}
+    SH
+    @harness.replace_installed_runtime_text("lib/claude_explore_runtime.sh", original, replacement)
+    safe_path = @harness.protected_host_path_without("gh")
+
+    _stdout, stderr, status = @harness.runtime(extra_env: {"PATH" => safe_path})
+
+    assert status.success?, stderr
+    active, run_id = File.read(marker).strip.split("|", 2)
+    assert_equal "0", active
+    assert_match(/\Arun-/, run_id)
+    refute_includes stderr, "no trusted GitHub CLI (gh) executable found"
   end
 
   def test_claude_launcher_path_hierarchy_and_relative_xdg_fail_closed

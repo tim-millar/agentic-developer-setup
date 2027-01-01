@@ -820,6 +820,9 @@ fi
 OUTCOME_CP_BIN="$(resolve_outcome_executable cp 2>/dev/null || true)"
 OUTCOME_ENV_BIN="$(resolve_outcome_executable env 2>/dev/null || true)"
 OUTCOME_GH_BIN="$(resolve_outcome_executable gh 2>/dev/null || true)"
+if [[ "$AGENT_TELEMETRY_ACTIVE" == 1 && -z "$OUTCOME_GH_BIN" ]]; then
+  printf '%s\n' 'AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found; check PATH, executable ownership and ancestor directory permissions. Outcome reconciliation may be unavailable. See docs/run-outcomes.md.' >&2
+fi
 OUTCOME_GIT_BIN="$(resolve_outcome_executable git 2>/dev/null || true)"
 OUTCOME_MKTEMP_BIN="$(resolve_outcome_executable mktemp 2>/dev/null || true)"
 OUTCOME_CHMOD_BIN="$(resolve_outcome_executable chmod 2>/dev/null || true)"
