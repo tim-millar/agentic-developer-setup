@@ -2510,6 +2510,7 @@ class LauncherTest < Minitest::Test
     })
 
     assert_success(result, "protected current-user outcome tools")
+    refute_includes result.stderr, "no trusted GitHub CLI (gh) executable found"
     expected = "#{File.realpath(safe_gh)}|#{File.realpath(safe_ruby)}"
     assert_equal [expected, expected], File.readlines(log, chomp: true)
   end
@@ -2642,10 +2643,18 @@ class LauncherTest < Minitest::Test
     File.chmod(0o755, helper)
     @harness.commit_all("Add failing synthetic outcome reconciler")
 
-    result = @harness.run(env: {"FAKE_CODEX_EXIT" => "23"})
+    safe_path = @harness.protected_host_path_without("gh")
+    result = @harness.run(env: {
+      "PATH" => safe_path,
+      "FAKE_CODEX_EXIT" => "23",
+      "FAKE_WORKLOAD_STDERR_MARKER" => "FAKE_CODEX_WORKLOAD_STARTED"
+    })
 
     assert_equal 23, result.status.exitstatus
-    assert_equal 1, result.stderr.scan("AGENT_OUTCOME_WARNING:").length
+    warning = "AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found"
+    assert_equal 1, result.stderr.scan(warning).length
+    assert_operator result.stderr.index(warning), :<, result.stderr.index("FAKE_CODEX_WORKLOAD_STARTED")
+    assert_includes result.stderr, "AGENT_OUTCOME_WARNING: current-run outcome reconciliation was unavailable"
   end
 
   def test_missing_trusted_gh_warns_once_before_workload_and_fails_open
@@ -2662,14 +2671,26 @@ class LauncherTest < Minitest::Test
 
     result = @harness.run(env: {
       "PATH" => [untrusted_tools, safe_path].join(File::PATH_SEPARATOR),
-      "FAKE_CODEX_EXIT" => "23"
+      "FAKE_CODEX_EXIT" => "23",
+      "FAKE_WORKLOAD_STDERR_MARKER" => "FAKE_CODEX_WORKLOAD_STARTED"
     })
 
     assert_equal 23, result.status.exitstatus
     assert_equal 1, @harness.codex_invocations.length
     warning = "AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found"
     assert_equal 1, result.stderr.scan(warning).length
+    assert_operator result.stderr.index(warning), :<, result.stderr.index("FAKE_CODEX_WORKLOAD_STARTED")
     refute File.exist?(marker), "untrusted gh was invoked"
+  end
+
+  def test_disabled_telemetry_does_not_warn_when_trusted_gh_is_unavailable
+    @harness.close
+    @harness = LauncherHarness.new(telemetry: false)
+    safe_path = @harness.protected_host_path_without("gh")
+    result = @harness.run(env: {"PATH" => safe_path})
+
+    assert_success(result, "disabled outcome telemetry")
+    refute_includes result.stderr, "no trusted GitHub CLI (gh) executable found"
   end
 
   def test_unsafe_optional_outcome_reconciler_is_rejected_before_child_launch

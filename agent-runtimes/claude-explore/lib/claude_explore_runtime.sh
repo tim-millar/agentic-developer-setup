@@ -819,7 +819,7 @@ capture_outcome_authority() {
   PINNED_OUTCOME_TELEMETRY_DIR=${AGENT_TELEMETRY_DIR:-}
   PINNED_OUTCOME_HOST_GH_CONFIG_DIR=${GH_CONFIG_DIR:-}
   PINNED_OUTCOME_GH_BIN=$(resolve_post_child_host_executable gh 2>/dev/null || true)
-  if [ -n "${AGENT_TELEMETRY_RUN_ID:-}" ] && [ -z "$PINNED_OUTCOME_GH_BIN" ]; then
+  if [ "$AGENT_TELEMETRY_ACTIVE" = 1 ] && [ -z "$PINNED_OUTCOME_GH_BIN" ]; then
     printf '%s\n' 'AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found; check PATH, executable ownership and ancestor directory permissions. Outcome reconciliation may be unavailable. See docs/run-outcomes.md.' >&2
   fi
   PINNED_OUTCOME_RUBY_BIN=$(resolve_post_child_host_executable ruby 2>/dev/null || true)

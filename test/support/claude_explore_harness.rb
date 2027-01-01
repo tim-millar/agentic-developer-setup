@@ -393,6 +393,7 @@ class ClaudeExploreHarness
         : > "$FAKE_STARTED"
         while :; do sleep 1; done
       fi
+      [ -z "${FAKE_WORKLOAD_STDERR_MARKER:-}" ] || printf '%s\n' "$FAKE_WORKLOAD_STDERR_MARKER" >&2
       exit "${FAKE_CLAUDE_EXIT:-0}"
     SH
   end
