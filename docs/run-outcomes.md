@@ -95,6 +95,12 @@ Claude Explore installs the common reconciler only from within its trusted runti
 
 GitHub CLI and Ruby are optional reconciliation prerequisites, not mandatory coding-runtime preflight dependencies. Missing tools, optional snapshot preparation failures, API/authentication/permission/rate-limit/network/timeout/parse failures, and local write failures remain fail-open for the coding workload. Partial outcome setup is removed and emits at most one concise `AGENT_OUTCOME_WARNING:` before the workload continues. A known-unsafe framework reconciler source is still rejected and never executed. Automatic diagnostics never include response bodies or credential values. Useful prior or partial evidence remains intact where it can be written safely.
 
+### Troubleshooting trusted GitHub CLI selection
+
+The launchers use `gh` only when its executable and directory ancestry meet ADS's host trust checks. As a result, `gh` may work in an interactive shell but be rejected by ADS because its owner, permissions, or an ancestor directory is not trusted. When no trusted executable can be selected, the launcher warns that reconciliation may be unavailable; it does not fall back to an untrusted copy.
+
+Check which executable your shell selects with `command -v gh`, then inspect that file's owner and permissions and those of each parent directory (for example, with `ls -ld` on the paths). Correct host ownership or permissions when appropriate, while retaining the ADS trust policy; do not bypass or weaken the checks. Then use the supported reconciliation workflow above to verify that outcome evidence is being updated.
+
 The checked-in semantic validator is kept in schema-v1 parity for required fields, nullability, bounds, collection uniqueness, and malformed member handling; invalid adversarial JSON is reported rather than raising. Normal repository tests use synthetic run records and deterministic fake GitHub commands. They do not contact GitHub or invoke a live coding model.
 
 ## Related evidence layers and limitations

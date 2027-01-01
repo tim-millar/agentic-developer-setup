@@ -2648,6 +2648,30 @@ class LauncherTest < Minitest::Test
     assert_equal 1, result.stderr.scan("AGENT_OUTCOME_WARNING:").length
   end
 
+  def test_missing_trusted_gh_warns_once_before_workload_and_fails_open
+    @harness.close
+    @harness = LauncherHarness.new(telemetry: true)
+    untrusted_tools = File.join(@harness.repository, "untrusted-gh")
+    FileUtils.mkdir_p(untrusted_tools)
+    marker = File.join(@harness.root, "untrusted-gh-invoked")
+    gh = File.join(untrusted_tools, "gh")
+    File.write(gh, "#!/bin/sh\n: > #{marker.dump}\nexit 0\n")
+    File.chmod(0o700, gh)
+    safe_path = @harness.protected_host_path_without("gh")
+    @harness.commit_all("Add untrusted synthetic gh")
+
+    result = @harness.run(env: {
+      "PATH" => [untrusted_tools, safe_path].join(File::PATH_SEPARATOR),
+      "FAKE_CODEX_EXIT" => "23"
+    })
+
+    assert_equal 23, result.status.exitstatus
+    assert_equal 1, @harness.codex_invocations.length
+    warning = "AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found"
+    assert_equal 1, result.stderr.scan(warning).length
+    refute File.exist?(marker), "untrusted gh was invoked"
+  end
+
   def test_unsafe_optional_outcome_reconciler_is_rejected_before_child_launch
     target = File.join(@harness.root, "outside-outcome-reconciler")
     File.write(target, "#!/bin/sh\nexit 0\n")
