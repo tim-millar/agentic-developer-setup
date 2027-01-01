@@ -743,17 +743,17 @@ class ClaudeExploreRuntimeTest < Minitest::Test
     File.write(installed, "#!/bin/sh\nexit 44\n")
     File.chmod(0o700, installed)
 
-    safe_path = @harness.protected_host_path_without("gh")
+    trusted_tools = @harness.protected_host_directory("claude-reconciliation-tools-")
+    @harness.write_executable(File.join(trusted_tools, "gh"), "#!/bin/sh\nexit 0\n")
     _stdout, stderr, status = @harness.runtime(extra_env: {
-      "PATH" => safe_path,
+      "PATH" => [trusted_tools, @harness.env.fetch("PATH")].join(File::PATH_SEPARATOR),
       "FAKE_CLAUDE_EXIT" => "19",
       "FAKE_WORKLOAD_STDERR_MARKER" => "FAKE_CLAUDE_WORKLOAD_STARTED"
     })
 
     assert_equal 19, status.exitstatus
-    warning = "AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found"
-    assert_equal 1, stderr.scan(warning).length
-    assert_operator stderr.index(warning), :<, stderr.index("FAKE_CLAUDE_WORKLOAD_STARTED")
+    refute_includes stderr, "no trusted GitHub CLI (gh) executable found"
+    assert_operator stderr.index("FAKE_CLAUDE_WORKLOAD_STARTED"), :>=, 0
     assert_includes stderr, "AGENT_OUTCOME_WARNING: current-run outcome reconciliation was unavailable"
   end
 

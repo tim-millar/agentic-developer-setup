@@ -2643,17 +2643,19 @@ class LauncherTest < Minitest::Test
     File.chmod(0o755, helper)
     @harness.commit_all("Add failing synthetic outcome reconciler")
 
-    safe_path = @harness.protected_host_path_without("gh")
+    trusted_tools = @harness.protected_host_directory("launcher-reconciliation-tools-")
+    trusted_gh = File.join(trusted_tools, "gh")
+    File.write(trusted_gh, "#!/bin/sh\nexit 0\n")
+    File.chmod(0o700, trusted_gh)
     result = @harness.run(env: {
-      "PATH" => safe_path,
+      "PATH" => [trusted_tools, @harness.base_env.fetch("PATH")].join(File::PATH_SEPARATOR),
       "FAKE_CODEX_EXIT" => "23",
       "FAKE_WORKLOAD_STDERR_MARKER" => "FAKE_CODEX_WORKLOAD_STARTED"
     })
 
     assert_equal 23, result.status.exitstatus
-    warning = "AGENT_OUTCOME_WARNING: no trusted GitHub CLI (gh) executable found"
-    assert_equal 1, result.stderr.scan(warning).length
-    assert_operator result.stderr.index(warning), :<, result.stderr.index("FAKE_CODEX_WORKLOAD_STARTED")
+    refute_includes result.stderr, "no trusted GitHub CLI (gh) executable found"
+    assert_operator result.stderr.index("FAKE_CODEX_WORKLOAD_STARTED"), :>=, 0
     assert_includes result.stderr, "AGENT_OUTCOME_WARNING: current-run outcome reconciliation was unavailable"
   end
 
