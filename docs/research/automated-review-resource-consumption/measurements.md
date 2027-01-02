@@ -8,10 +8,10 @@ Each token cell is `input total / uncached / cache read / cache write / output t
 
 | Safe task alias | Run start (UTC) | Codex client | Requested model | Usage state / responses | Observed model : responses | Token dimensions (six-field order above) | Outcome |
 |---|---|---|---|---|---|---|---|
-| #64-1 | 2026-09-19T10:22:02.000Z | 0.154.0 | unavailable | missing / 0 | — | — | available |
-| #64-2 | 2026-09-19T10:51:33.000Z | 0.154.0 | unavailable | missing / 0 | — | — | available |
-| #57 | 2026-09-20T10:04:30.000Z | 0.154.0 | gpt-5.6-sol | missing / 0 | — | — | available |
-| #56 | 2026-09-27T07:45:50.000Z | 0.154.0 | unavailable | missing / 0 | — | — | available |
+| #64-1 | 2026-09-19T10:22:02.000Z | 0.154.0 | unavailable | missing / — | — | — | available |
+| #64-2 | 2026-09-19T10:51:33.000Z | 0.154.0 | unavailable | missing / — | — | — | available |
+| #57 | 2026-09-20T10:04:30.000Z | 0.154.0 | gpt-5.6-sol | missing / — | — | — | available |
+| #56 | 2026-09-27T07:45:50.000Z | 0.154.0 | unavailable | missing / — | — | — | available |
 | #68 | 2026-09-28T22:52:07.000Z | 0.154.0 | unavailable | complete / 296 | codex-auto-review: 60, gpt-5.6-luna: 236 | 34,555,739 / 848,475 / 33,707,264 / 0 / 57,283 / 14,234 | available |
 | #9 | 2026-09-30T22:34:30.000Z | 0.154.0 | unavailable | complete / 1009 | codex-auto-review: 199, gpt-5.6-luna: 810 | 135,402,718 / 10,660,318 / 124,742,400 / 0 / 247,736 / 81,954 | available |
 | #79 | 2026-10-17T11:12:32.000Z | 0.162.1 | gpt-6.1-sol | complete / 226 | codex-auto-review: 69, gpt-5.6-luna: 2, gpt-6.1-sol: 155 | 35,582,381 / 1,845,165 / 33,737,216 / 0 / 193,069 / 75,749 | available |
@@ -38,14 +38,14 @@ Each token cell is `input total / uncached / cache read / cache write / output t
 | #12-2 | 2026-11-21T15:58:41.000Z | 0.170.0 | gpt-6.2-sol | complete / 212 | codex-auto-review: 58, gpt-5.6-luna: 2, gpt-6.2-sol: 152 | 26,162,176 / 767,872 / 25,394,304 / 0 / 52,690 / 19,553 | available |
 | #78-1 | 2026-11-22T12:53:48.000Z | 0.170.0 | gpt-6.2-sol | complete (0) / 0 | none | 0 / 0 / 0 / 0 / 0 / 0 (no qualifying measurements) | available |
 | #78-2 | 2026-11-22T12:54:01.000Z | 0.170.0 | gpt-6.2-sol | complete / 116 | codex-auto-review: 41, gpt-5.6-luna: 2, gpt-6.2-sol: 73 | 9,018,244 / 369,284 / 8,648,960 / 0 / 40,079 / 16,212 | available |
-| #91 | 2026-11-23T23:49:40.000Z | 0.171.0 | gpt-6.2-sol | missing / 0 | — | — | available |
+| #91 | 2026-11-23T23:49:40.000Z | 0.171.0 | gpt-6.2-sol | missing / — | — | — | available |
 | #71 | 2026-11-26T00:37:48.000Z | 0.172.0 | gpt-6-luna | complete / 817 | codex-auto-review: 202, gpt-5.6-luna: 2, gpt-6-luna: 613 | 97,346,691 / 1,985,027 / 95,361,664 / 0 / 267,303 / 132,793 | available |
 | #115 | 2026-12-02T00:17:28.000Z | 0.172.0 | gpt-6-luna | complete / 267 | codex-auto-review: 22, gpt-5.6-luna: 2, gpt-6-luna: 243 | 18,428,402 / 185,842 / 18,242,560 / 0 / 28,634 / 8,359 | available |
 | #114 | 2026-12-03T00:41:36.000Z | 0.173.0 | gpt-6-luna | complete / 117 | codex-auto-review: 20, gpt-5.6-luna: 2, gpt-6-luna: 95 | 5,164,271 / 179,183 / 4,985,088 / 0 / 15,006 / 4,533 | available |
 | #118 | 2026-12-30T14:56:12.000Z | 0.178.0 | gpt-6-luna | complete / 373 | codex-auto-review: 48, gpt-5.6-luna: 1, gpt-6-luna: 324 | 35,964,404 / 387,264 / 35,577,140 / 0 / 48,020 / 11,869 | available |
 | #119 | 2027-01-01T11:58:18.000Z | 0.178.0 | gpt-6-luna | complete / 441 | codex-auto-review: 62, gpt-5.6-luna: 1, gpt-6-luna: 378 | 42,056,621 / 447,504 / 41,609,117 / 0 / 49,649 / 10,650 | available |
 
-The historical cohort is #68, #9, #79 and #10 (four runs, all usage-complete and measurement-bearing). The additional population is the remaining 32 runs: 27 usage-bearing, four complete with zero measurements and one missing usage sidecar. Thus the 36-run corpus has 31 complete sidecars, 27 usage-bearing runs, four complete zero-measurement runs and five absent sidecars. Requested model is unavailable where the launcher did not record an explicit request; observed model identifiers are provider labels, not workflow roles.
+The historical cohort is #68, #9, #79 and #10 (four runs, all usage-complete and measurement-bearing). The additional population is the remaining 32 runs: 23 usage-bearing, four complete with zero measurements and five missing usage sidecars. Thus the 36-run corpus has 31 complete sidecars, of which 27 are usage-bearing, plus four complete zero-measurement runs and five absent sidecars. Requested model is unavailable where the launcher did not record an explicit request; observed model identifiers are provider labels, not workflow roles.
 
 ## Model-specific aggregate dimensions
 
