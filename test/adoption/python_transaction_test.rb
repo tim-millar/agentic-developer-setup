@@ -165,7 +165,7 @@ class PublicPythonAdoptionTest < AdapterTest
     write_target(".gitattributes", "pyproject.toml filter=fixture\n")
     git(@target, "config", "filter.fixture.clean", "touch #{Shellwords.escape(sentinel)} && cat")
     commit(@target)
-    File.unlink(sentinel)
+    FileUtils.rm_f(sentinel)
 
     old = Time.now - 120
     File.utime(old, old, path)
